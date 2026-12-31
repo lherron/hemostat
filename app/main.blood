@@ -1,0 +1,60 @@
+/// hemostat: a system monitor panel that floats above every app and never closes by itself.
+namespace hemostat
+
+/// The parts of a floating panel `ui` does not offer; see panel_mac.m.
+extern service PanelShim {
+    fn prepare() -> () = "hemostat_panel_prepare"
+    fn attach() -> u32 = "hemostat_panel_attach"
+}
+
+priv struct State {
+    visible: bool = false
+    watcher: hemostat.settings.Watcher
+    stats: procstats.Snapshot = procstats.Snapshot {}
+}
+
+priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, hemostat.panel.Msg>) {
+    sh.window_with(ui.app.MAIN, "hemostat", ui.app.WindowSpec {
+        kind: .FloatingPanel {
+            size: ui.Size.new(
+                hemostat.panel.WIDTH,
+                hemostat.panel.height(s.watcher.settings, s.watcher.error.is_some(), s.stats.volumes),
+            )
+            focus: ui.PanelFocus.NoKey  // the default takes the keyboard when the panel opens
+            visible: s.visible
+        }
+    })
+    sh.every("refresh", std.time.seconds(1), .Tick)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, PanelShim, procstats.Native } {
+        PanelShim.prepare()
+        let watcher = hemostat.settings.open(hemostat.settings.default_path())
+        let groups = hemostat.settings.groups(watcher.settings)
+        if !procstats.start(groups) { return 1 }
+        defer procstats.stop()
+        let r = ui.app.Runner.open<ui.app.Main, hemostat.panel.Msg>()
+        defer r.close()
+        let s = State { watcher: move watcher }
+        // The window opens hidden; the shim puts it where it was left before it is first shown.
+        r.wake_now()
+        while r.next(
+            mut s,
+            shell,
+            |_, s, mut v| { hemostat.panel.draw(s.stats, s.watcher.settings, s.watcher.error, mut v) },
+            |mut s, move _, mut _| {
+                if hemostat.settings.poll(mut s.watcher) {
+                    procstats.set_groups(hemostat.settings.groups(s.watcher.settings))
+                }
+                s.stats = procstats.read()
+            },
+        ) {
+            if !s.visible {
+                if !r.is_open(ui.app.MAIN) || PanelShim.attach() == 0 { return 2 }
+                s.visible = true
+            }
+        }
+        0
+    }
+}

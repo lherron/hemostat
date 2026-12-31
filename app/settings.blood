@@ -1,0 +1,575 @@
+/// Settings file (`~/.config/hemostat/settings.toml`): defaults, parsing, validation, and reload.
+namespace hemostat.settings
+
+@derive(Copy, Eq, Show)
+pub enum Card { Load, Cores, Cpu, Gpu, Processes, Uptime, Memory, Disk }
+
+@derive(Copy, Eq, Show)
+pub enum TempUnit { F, C }
+
+@derive(Copy, Eq, Show)
+pub enum CoresStyle { Chip, Skyline, Threads, Dials }
+
+@derive(Copy, Eq)
+pub struct Colors {
+    pub panel: u32
+    pub card: u32
+    pub card_border: u32
+    pub divider: u32
+    pub title: u32
+    pub text: u32
+    pub muted: u32
+    pub track: u32
+    pub series_1: u32
+    pub series_1_full: u32
+    pub series_2: u32
+    pub series_2_full: u32
+    pub series_3: u32
+}
+
+@derive(Copy, Eq)
+pub struct LoadTint {
+    pub from: f64
+    pub full: f64
+    pub panel: u32
+    pub card: u32
+    pub card_border: u32
+    pub divider: u32
+    pub muted: u32
+}
+
+@derive(Eq)
+pub struct Settings {
+    pub cards: Vec<Card>
+    pub cpu_processes: u64
+    pub gpu_processes: u64
+    pub memory_processes: u64
+    pub disk_processes: u64
+    pub temperature: TempUnit
+    pub cores_style: CoresStyle
+    pub colors: Colors
+    pub load_tint: LoadTint
+}
+
+pub const MAX_PROCESSES: u64 = 10
+
+/// The single source of truth for all default settings and colours.
+pub fn defaults() -> Settings {
+    Settings {
+        cards: [.Load, .Cores, .Cpu, .Gpu, .Processes]
+        cpu_processes: 5
+        gpu_processes: 3
+        memory_processes: 5
+        disk_processes: 5
+        temperature: .F
+        cores_style: .Chip
+        colors: Colors {
+            panel: 0x130E10
+            card: 0x1D171A
+            card_border: 0x261E22
+            divider: 0x3A2F33
+            title: 0xB8C6D0
+            text: 0xF3EDED
+            muted: 0xA99DA1
+            track: 0x41454B
+            series_1: 0x94697A
+            series_1_full: 0xFF4D86
+            series_2: 0x74729A
+            series_2_full: 0x8E7BFF
+            series_3: 0xE0A030
+        }
+        load_tint: LoadTint {
+            from: 4.0
+            full: 24.0
+            panel: 0x2E0206
+            card: 0x430509
+            card_border: 0x540A10
+            divider: 0x7D1820
+            muted: 0xC9A9AC
+        }
+    }
+}
+
+pub fn card_name(c: Card) -> str {
+    match c {
+        .Load => "load"
+        .Cores => "cores"
+        .Cpu => "cpu"
+        .Gpu => "gpu"
+        .Processes => "processes"
+        .Uptime => "uptime"
+        .Memory => "memory"
+        .Disk => "disk"
+    }
+}
+
+priv fn parse_card(name: str) -> Option<Card> {
+    match name {
+        "load" => .Some(.Load)
+        "cores" => .Some(.Cores)
+        "cpu" => .Some(.Cpu)
+        "gpu" => .Some(.Gpu)
+        "processes" => .Some(.Processes)
+        "uptime" => .Some(.Uptime)
+        "memory" => .Some(.Memory)
+        "disk" => .Some(.Disk)
+        _ => .None
+    }
+}
+
+pub fn cores_style_name(s: CoresStyle) -> str {
+    match s {
+        .Chip => "chip"
+        .Skyline => "skyline"
+        .Threads => "threads"
+        .Dials => "dials"
+    }
+}
+
+priv fn parse_cores_style(name: str) -> Option<CoresStyle> {
+    match name {
+        "chip" => .Some(.Chip)
+        "skyline" => .Some(.Skyline)
+        "threads" => .Some(.Threads)
+        "dials" => .Some(.Dials)
+        _ => .None
+    }
+}
+
+priv fn hex_digit(n: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let i = (n & 0xFu32).to_u64()
+    digits[i..i + 1].clone()
+}
+
+/// Formats a 24-bit RGB colour as `"#RRGGBB"`.
+pub fn format_hex(rgb: u32) -> str {
+    let out: str = "#"
+    for shift in [20u32, 16u32, 12u32, 8u32, 4u32, 0u32] {
+        out.push(hex_digit(rgb >> shift))
+    }
+    out
+}
+
+priv fn hex_value(b: u8) -> Option<u32> {
+    if b >= 48u8 && b <= 57u8 { return .Some((b - 48u8).to_u32()) }
+    if b >= 65u8 && b <= 70u8 { return .Some((b - 55u8).to_u32()) }
+    if b >= 97u8 && b <= 102u8 { return .Some((b - 87u8).to_u32()) }
+    .None
+}
+
+/// Parses a `#RRGGBB` hex colour.
+pub fn parse_hex(s: str) -> Option<u32> {
+    if s.len() != 7 || s.byte(0) != 35u8 { return .None }
+    let rgb: u32 = 0
+    for i in 1..7u64 {
+        let .Some(d) = hex_value(s.byte(i)) else { return .None }
+        rgb = (rgb << 4) | d
+    }
+    .Some(rgb)
+}
+
+priv fn format_num(x: f64) -> str {
+    let i = x.to_i64()
+    if i.to_f64() == x {
+        let s: str = ""
+        std.text.push_i64(mut s, i)
+        return s
+    }
+    let s: str = ""
+    s.push_f64(x, 1)
+    s
+}
+
+/// Generates the default `settings.toml` text from `defaults()`.
+pub fn format_default() -> str {
+    let d = defaults()
+    let cards: str = ""
+    for i in 0..d.cards.len() {
+        if i > 0 { cards.push(", ") }
+        cards.push("\"${card_name(d.cards[i])}\"")
+    }
+    let temp = match d.temperature { .F => "F", .C => "C" }
+    let c = d.colors
+    let lt = d.load_tint
+    let out: str = ""
+    out.push("# Cards to show, top to bottom. Leave one out to hide it.\n")
+    out.push("# Also available: \"uptime\", \"memory\", \"disk\"\n")
+    out.push("cards = [$cards]\n\n")
+    out.push("# How many processes each card lists, 0 to 10. 0 leaves that list out.\n")
+    out.push("cpu_processes = ${d.cpu_processes}\n")
+    out.push("gpu_processes = ${d.gpu_processes}\n")
+    out.push("memory_processes = ${d.memory_processes}\n")
+    out.push("disk_processes = ${d.disk_processes}\n\n")
+    out.push("# \"F\" or \"C\"\n")
+    out.push("temperature = \"$temp\"\n\n")
+    out.push("# How the cores card draws each core: \"chip\", \"skyline\", \"threads\" or \"dials\"\n")
+    out.push("cores_style = \"${cores_style_name(d.cores_style)}\"\n\n")
+    out.push("[colors]\n")
+    out.push("panel = \"${format_hex(c.panel)}\"\n")
+    out.push("card = \"${format_hex(c.card)}\"\n")
+    out.push("card_border = \"${format_hex(c.card_border)}\"\n")
+    out.push("divider = \"${format_hex(c.divider)}\"\n")
+    out.push("title = \"${format_hex(c.title)}\"\n")
+    out.push("text = \"${format_hex(c.text)}\"\n")
+    out.push("muted = \"${format_hex(c.muted)}\"\n")
+    out.push("track = \"${format_hex(c.track)}\"\n")
+    out.push("# Charts, bars and dials start at the first colour at 5% and reach the _full one at 100%.\n")
+    out.push("series_1 = \"${format_hex(c.series_1)}\"        # user load, performance cores, GPU, app memory, swap, disk space, disk read\n")
+    out.push("series_1_full = \"${format_hex(c.series_1_full)}\"\n")
+    out.push("series_2 = \"${format_hex(c.series_2)}\"        # system load, efficiency cores, wired memory, disk write\n")
+    out.push("series_2_full = \"${format_hex(c.series_2_full)}\"\n")
+    out.push("series_3 = \"${format_hex(c.series_3)}\"        # compressed memory\n\n")
+    out.push("# The panel fades to these as the one-minute load climbs.\n")
+    out.push("[load_tint]\n")
+    out.push("from = ${format_num(lt.from)}      # no tint at or below this load\n")
+    out.push("full = ${format_num(lt.full)}     # full tint at or above this load\n")
+    out.push("panel = \"${format_hex(lt.panel)}\"\n")
+    out.push("card = \"${format_hex(lt.card)}\"\n")
+    out.push("card_border = \"${format_hex(lt.card_border)}\"\n")
+    out.push("divider = \"${format_hex(lt.divider)}\"\n")
+    out.push("muted = \"${format_hex(lt.muted)}\"\n")
+    out
+}
+
+priv fn err(msg: str) -> Result<Settings, str> { .Err("settings.toml: $msg") }
+
+priv fn parse_color_value(key: str, v: toml.Value) -> Result<u32, str> {
+    let .Str { v: text } = v else { return .Err("settings.toml: bad colour for $key") }
+    let .Some(rgb) = parse_hex(text) else { return .Err("settings.toml: bad colour \"$text\" for $key") }
+    .Ok(rgb)
+}
+
+priv fn parse_nonneg_number(key: str, v: toml.Value) -> Result<f64, str> {
+    let num = match v {
+        .Int { v: n } => n.to_f64()
+        .Float { v: f } => f
+        _ => return .Err("settings.toml: $key must be a number")
+    }
+    if std.f64.is_nan(num) || std.f64.is_infinite(num) || num < 0.0 {
+        return .Err("settings.toml: $key must be 0 or more")
+    }
+    .Ok(num)
+}
+
+priv fn parse_count(key: str, v: toml.Value) -> Result<u64, str> {
+    let .Int { v: n } = v else { return .Err("settings.toml: $key must be an integer") }
+    if n < 0 || n > MAX_PROCESSES.to_i64() {
+        return .Err("settings.toml: $key must be 0 to $MAX_PROCESSES")
+    }
+    .Ok(n.to_u64())
+}
+
+priv fn parse_cards(v: toml.Value) -> Result<Vec<Card>, str> {
+    let .Array { items } = v else { return .Err("settings.toml: cards must be a list") }
+    if items.is_empty() { return .Err("settings.toml: cards cannot be empty") }
+    let out: Vec<Card> = []
+    for i in 0..items.len() {
+        let .Str { v: name } = items[i] else {
+            return .Err("settings.toml: card names must be strings")
+        }
+        let .Some(card) = parse_card(name) else {
+            return .Err("settings.toml: unknown card \"$name\"")
+        }
+        if out.contains(card) {
+            return .Err("settings.toml: repeated card \"$name\"")
+        }
+        out.push(card)
+    }
+    .Ok(move out)
+}
+
+priv fn parse_colors(mut c: Colors, v: toml.Value) -> Result<Colors, str> {
+    let .Table { entries } = v else { return .Err("settings.toml: colors must be a table") }
+    for i in 0..entries.len() {
+        let k = entries[i].key
+        let val = entries[i].value
+        let rgb = match k {
+            "panel" | "card" | "card_border" | "divider" | "title" | "text" | "muted" | "track" | "series_1" | "series_1_full" | "series_2" | "series_2_full" | "series_3" => {
+                match parse_color_value("colors.$k", val) {
+                    .Ok(x) => x
+                    .Err(e) => return .Err(e)
+                }
+            }
+            _ => return .Err("settings.toml: unknown key \"colors.$k\"")
+        }
+        match k {
+            "panel" => c.panel = rgb
+            "card" => c.card = rgb
+            "card_border" => c.card_border = rgb
+            "divider" => c.divider = rgb
+            "title" => c.title = rgb
+            "text" => c.text = rgb
+            "muted" => c.muted = rgb
+            "track" => c.track = rgb
+            "series_1" => c.series_1 = rgb
+            "series_1_full" => c.series_1_full = rgb
+            "series_2" => c.series_2 = rgb
+            "series_2_full" => c.series_2_full = rgb
+            "series_3" => c.series_3 = rgb
+            _ => {}
+        }
+    }
+    .Ok(c)
+}
+
+priv fn parse_load_tint(mut lt: LoadTint, v: toml.Value) -> Result<LoadTint, str> {
+    let .Table { entries } = v else { return .Err("settings.toml: load_tint must be a table") }
+    for i in 0..entries.len() {
+        let k = entries[i].key
+        let val = entries[i].value
+        match k {
+            "from" => {
+                match parse_nonneg_number("load_tint.from", val) {
+                    .Ok(x) => lt.from = x
+                    .Err(e) => return .Err(e)
+                }
+            }
+            "full" => {
+                match parse_nonneg_number("load_tint.full", val) {
+                    .Ok(x) => lt.full = x
+                    .Err(e) => return .Err(e)
+                }
+            }
+            "panel" | "card" | "card_border" | "divider" | "muted" => {
+                let rgb = match parse_color_value("load_tint.$k", val) {
+                    .Ok(x) => x
+                    .Err(e) => return .Err(e)
+                }
+                match k {
+                    "panel" => lt.panel = rgb
+                    "card" => lt.card = rgb
+                    "card_border" => lt.card_border = rgb
+                    "divider" => lt.divider = rgb
+                    "muted" => lt.muted = rgb
+                    _ => {}
+                }
+            }
+            _ => return .Err("settings.toml: unknown key \"load_tint.$k\"")
+        }
+    }
+    .Ok(lt)
+}
+
+/// Parses and validates TOML settings text. Missing keys keep their defaults.
+pub fn parse(text: str) -> Result<Settings, str> {
+    let doc = try { toml.parse(text)? } catch {
+        toml.Error { line, msg, .. } => return err("line $line: $msg")
+    }
+    let .Table { entries } = doc else { return err("expected a table") }
+    let cfg = defaults()
+    for i in 0..entries.len() {
+        let k = entries[i].key
+        let val = entries[i].value
+        match k {
+            "cards" => {
+                match parse_cards(val) {
+                    .Ok(cs) => cfg.cards = move cs
+                    .Err(e) => return .Err(e)
+                }
+            }
+            "cpu_processes" => {
+                match parse_count("cpu_processes", val) {
+                    .Ok(n) => cfg.cpu_processes = n
+                    .Err(e) => return .Err(e)
+                }
+            }
+            "gpu_processes" => {
+                match parse_count("gpu_processes", val) {
+                    .Ok(n) => cfg.gpu_processes = n
+                    .Err(e) => return .Err(e)
+                }
+            }
+            "memory_processes" => {
+                match parse_count("memory_processes", val) {
+                    .Ok(n) => cfg.memory_processes = n
+                    .Err(e) => return .Err(e)
+                }
+            }
+            "disk_processes" => {
+                match parse_count("disk_processes", val) {
+                    .Ok(n) => cfg.disk_processes = n
+                    .Err(e) => return .Err(e)
+                }
+            }
+            "temperature" => {
+                let .Str { v: unit } = val else {
+                    return err("temperature must be \"F\" or \"C\"")
+                }
+                match unit {
+                    "F" => cfg.temperature = .F
+                    "C" => cfg.temperature = .C
+                    _ => return err("temperature must be \"F\" or \"C\"")
+                }
+            }
+            "cores_style" => {
+                let .Str { v: name } = val else {
+                    return err("cores_style must be \"chip\", \"skyline\", \"threads\" or \"dials\"")
+                }
+                let .Some(style) = parse_cores_style(name) else {
+                    return err("unknown cores_style \"$name\"")
+                }
+                cfg.cores_style = style
+            }
+            "colors" => {
+                match parse_colors(mut cfg.colors, val) {
+                    .Ok(c) => cfg.colors = c
+                    .Err(e) => return .Err(e)
+                }
+            }
+            "load_tint" => {
+                match parse_load_tint(mut cfg.load_tint, val) {
+                    .Ok(lt) => cfg.load_tint = lt
+                    .Err(e) => return .Err(e)
+                }
+            }
+            _ => return err("unknown key \"$k\"")
+        }
+    }
+    if cfg.cpu_processes == 0 && cfg.gpu_processes == 0 {
+        return err("process counts cannot both be 0")
+    }
+    if !(cfg.load_tint.full > cfg.load_tint.from) {
+        return err("load_tint.full must exceed from")
+    }
+    .Ok(move cfg)
+}
+
+/// Which metric groups `procstats` must poll for `cfg`. Load is always on for the tint.
+pub fn groups(cfg: Settings) -> procstats.Groups {
+    let has_cpu = cfg.cards.contains(.Cpu)
+    let has_cores = cfg.cards.contains(.Cores)
+    let has_gpu = cfg.cards.contains(.Gpu)
+    let has_procs = cfg.cards.contains(.Processes)
+    let has_uptime = cfg.cards.contains(.Uptime)
+    let has_memory = cfg.cards.contains(.Memory)
+    let has_disk = cfg.cards.contains(.Disk)
+    procstats.Groups {
+        cpu_ticks: has_cpu || has_cores
+        cpu_sensors: has_cpu
+        gpu: has_gpu
+        cpu_procs: has_procs && cfg.cpu_processes > 0
+        gpu_procs: has_procs && cfg.gpu_processes > 0
+        load: true
+        uptime: has_uptime
+        memory: has_memory
+        mem_procs: has_memory && cfg.memory_processes > 0
+        disk: has_disk
+        disk_procs: has_disk && cfg.disk_processes > 0
+    }
+}
+
+/// `~/.config/hemostat/settings.toml`.
+pub fn default_path() -> Option<str> needs { std.sys.Env } {
+    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+    .Some(std.path.join(home, ".config/hemostat/settings.toml"))
+}
+
+@derive(Copy, Eq)
+priv struct Stamp {
+    modified_ns: i64
+    len: u64
+    inode: u64
+    inode_hi: u64
+    dev: u64
+}
+
+priv fn stamp_of(st: std.sys.Stat) -> Stamp {
+    Stamp {
+        modified_ns: st.modified.ns
+        len: st.len
+        inode: st.inode
+        inode_hi: st.inode_hi
+        dev: st.dev
+    }
+}
+
+priv fn stat_file(path: str) -> Result<Stamp, std.sys.IoKind> needs { std.sys.Fs } {
+    try { .Ok(stamp_of(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?)) } catch {
+        std.sys.IoError { kind, .. } => .Err(kind)
+    }
+}
+
+priv fn exists_any(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.lstat(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn read_and_parse(path: str) -> Result<Settings, str> needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return err("file not found")
+        std.sys.IoError { .. } => return err("cannot read file")
+        std.Malformed { .. } => return err("invalid UTF-8")
+    }
+    parse(text)
+}
+
+/// Tracks the settings file on disk, keeping the last good settings on any error.
+pub struct Watcher {
+    path: Option<str>
+    stamp: Option<Stamp> = .None
+    pub settings: Settings = defaults()
+    pub error: Option<str> = .None
+}
+
+/// Opens `path`, writing the default file once if it does not exist yet.
+pub fn open(path: Option<str>) -> Watcher needs { std.sys.Fs } {
+    let .Some(p) = path else { return Watcher { path: .None } }
+    let owned = p.clone()
+    if !exists_any(owned) {
+        let wrote = try {
+            if (try std.path.parent(owned)).ok() is .Some(dir) {
+                std.sys.Fs.make_dir_all(dir)?
+            }
+            std.sys.write_text(owned, format_default())?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !wrote {
+            return Watcher {
+                path: .Some(move owned)
+                error: .Some("settings.toml: cannot write default file")
+            }
+        }
+    }
+    let stamp: Option<Stamp> = match stat_file(owned) {
+        .Ok(st) => .Some(st)
+        .Err(_) => .None
+    }
+    match read_and_parse(owned) {
+        .Ok(cfg) => Watcher { path: .Some(move owned), stamp, settings: move cfg, error: .None }
+        .Err(msg) => Watcher { path: .Some(move owned), stamp, settings: defaults(), error: .Some(msg) }
+    }
+}
+
+/// Checks whether the file changed since the last read. Returns true if `w.settings` changed.
+pub fn poll(mut w: Watcher) -> bool needs { std.sys.Fs } {
+    let .Some(p) = w.path else { return false }
+    let next_stamp = match stat_file(p) {
+        .Ok(st) => st
+        .Err(kind) => {
+            w.stamp = .None
+            w.error = .Some(if kind == .NotFound { "settings.toml: file not found" } else { "settings.toml: cannot read file" })
+            return false
+        }
+    }
+    if w.stamp is .Some(prev) && prev == next_stamp { return false }
+    w.stamp = .Some(next_stamp)
+    match read_and_parse(p) {
+        .Ok(cfg) => {
+            let changed = !(cfg == w.settings)
+            w.settings = move cfg
+            w.error = .None
+            changed
+        }
+        .Err(msg) => {
+            w.error = .Some(msg)
+            false
+        }
+    }
+}

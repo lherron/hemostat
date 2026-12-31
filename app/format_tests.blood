@@ -1,0 +1,61 @@
+namespace hemostat.format_tests
+
+test "numbers read as they do in the design" {
+    assert hemostat.format.percent(.Some(0.716)) == "72%"
+    assert hemostat.format.share(0.2479) == "24.8%"
+    assert hemostat.format.cpu_summary(.Some(2.184), .Some(76.1), .F) == "2.18 GHz, 169°"
+    assert hemostat.format.cpu_summary(.Some(2.184), .Some(76.1), .C) == "2.18 GHz, 76°"
+    assert hemostat.format.temperature(.Some(76.1), .F) == "169°"
+    assert hemostat.format.temperature(.Some(76.1), .C) == "76°"
+    assert hemostat.format.gigahertz(.Some(0.796)) == "0.8"
+    assert hemostat.format.watts(.Some(20.4)) == "20"
+    assert hemostat.format.load([.Some(16.77), .Some(15.219), .Some(21.27)]) == "16.77 15.22 21.27"
+}
+
+test "an absent value is a dash, never zero" {
+    assert hemostat.format.percent(.None) == "–"
+    assert hemostat.format.cpu_summary(.None, .None, .F) == "– GHz, –"
+    assert hemostat.format.temperature(.None, .F) == "–"
+    assert hemostat.format.temperature(.None, .C) == "–"
+    assert hemostat.format.gigahertz(.None) == "–"
+    assert hemostat.format.watts(.None) == "–"
+    assert hemostat.format.load([.None, .Some(1.0), .None]) == "– 1.00 –"
+    assert hemostat.format.uptime(.None) == "–"
+}
+
+test "uptime shows its two largest units" {
+    assert hemostat.format.uptime(.Some(109800.0)) == "1 day, 6 hours"
+    assert hemostat.format.uptime(.Some(176400.0)) == "2 days, 1 hour"
+    assert hemostat.format.uptime(.Some(22320.0)) == "6 hours, 12 minutes"
+    assert hemostat.format.uptime(.Some(61.0)) == "1 minute"
+}
+
+test "a gauge fraction is clamped and empty when absent" {
+    assert hemostat.format.fraction(.Some(70.0), 30.0, 110.0) == 0.5
+    assert hemostat.format.fraction(.Some(10.0), 30.0, 110.0) == 0.0
+    assert hemostat.format.fraction(.Some(200.0), 30.0, 110.0) == 1.0
+    assert hemostat.format.fraction(.None, 30.0, 110.0) == 0.0
+}
+
+test "memory, swap, rates and volumes format cleanly" {
+    let gib = 1073741824.0
+    assert hemostat.format.memory_gb(.Some(66.6 * gib)) == "66.6 GB"
+    assert hemostat.format.memory_gb(.None) == "–"
+    assert hemostat.format.process_memory(19.5 * gib) == "19.5 GB"
+    assert hemostat.format.process_memory(512.0 * 1048576.0) == "512 MB"
+    assert hemostat.format.swap(.Some(1.6 * gib), .Some(3.0 * gib)) == "1.6 of 3.0 GB"
+    assert hemostat.format.swap(.None, .Some(3.0 * gib)) == "–"
+    assert hemostat.format.rate(.Some(0.0)) == "0 KB/s"
+    assert hemostat.format.rate(.Some(90000.0)) == "90 KB/s"
+    assert hemostat.format.rate(.Some(2900000.0)) == "2.9 MB/s"
+    assert hemostat.format.rate(.Some(918000000.0)) == "918 MB/s"
+    assert hemostat.format.rate(.Some(1400000000.0)) == "1.4 GB/s"
+    assert hemostat.format.rate(.None) == "–"
+    assert hemostat.format.compact_rate(0.0) == "–"
+    assert hemostat.format.compact_rate(9000.0) == "9K"
+    assert hemostat.format.compact_rate(424000.0) == "424K"
+    assert hemostat.format.compact_rate(1900000.0) == "1.9M"
+    assert hemostat.format.compact_rate(1500000000.0) == "1.5G"
+    assert hemostat.format.volume_avail(233200000000.0) == "233.2 GB available"
+    assert hemostat.format.volume_avail(1250000000000.0) == "1.25 TB available"
+}

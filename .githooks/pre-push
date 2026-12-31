@@ -1,0 +1,25 @@
+#!/usr/bin/env sh
+set -eu
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "pre-push: gitleaks not found in PATH (install with: brew install gitleaks)" >&2
+    exit 1
+fi
+
+repo_root=$(git rev-parse --show-toplevel)
+cd "$repo_root"
+
+zero="0000000000000000000000000000000000000000"
+
+while read -r _ local_sha _ remote_sha; do
+    [ -z "$local_sha" ] && continue
+    [ "$local_sha" = "$zero" ] && continue
+
+    if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+        range="${remote_sha}..${local_sha}"
+    else
+        range="$local_sha"
+    fi
+
+    gitleaks git --redact --no-banner --log-opts="$range"
+done

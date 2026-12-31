@@ -1,0 +1,229 @@
+/// Tests for settings parsing, defaults, validation errors, groups and file reload.
+namespace hemostat.settings_tests
+
+priv fn ok(text: str) -> hemostat.settings.Settings {
+    match hemostat.settings.parse(text) {
+        .Ok(s) => move s
+        .Err(e) => {
+            assert e == ""
+            hemostat.settings.defaults()
+        }
+    }
+}
+
+priv fn fail_msg(text: str) -> str {
+    match hemostat.settings.parse(text) {
+        .Ok(_) => {
+            assert text == ""
+            ""
+        }
+        .Err(e) => e
+    }
+}
+
+test "generated default file parses back to defaults" {
+    let text = hemostat.settings.format_default()
+    assert ok(text) == hemostat.settings.defaults()
+    assert text.contains("from = 4")
+    assert text.contains("full = 24")
+    assert text.contains("temperature = \"F\"")
+    assert text.contains("cores_style = \"chip\"")
+    assert text.contains("series_1 = \"#94697A\"")
+    assert text.contains("series_1_full = \"#FF4D86\"")
+    assert text.contains("series_2 = \"#74729A\"")
+    assert text.contains("series_2_full = \"#8E7BFF\"")
+    assert text.contains("series_3 = \"#E0A030\"")
+    assert text.contains("memory_processes = 5")
+    assert text.contains("disk_processes = 5")
+    assert text.contains("\"memory\"")
+    assert text.contains("\"disk\"")
+}
+
+test "missing keys take their defaults so a one-line file is valid" {
+    let s = ok("temperature = \"C\"\n")
+    let d = hemostat.settings.defaults()
+    assert s.temperature == .C
+    assert s.cores_style == .Chip
+    assert s.cards == d.cards
+    assert s.cpu_processes == d.cpu_processes
+    assert s.gpu_processes == d.gpu_processes
+    assert s.memory_processes == d.memory_processes
+    assert s.disk_processes == d.disk_processes
+    assert s.colors == d.colors
+    assert s.load_tint == d.load_tint
+    assert ok("") == d
+}
+
+test "valid overrides parse cards, counts, unit, colors and load_tint" {
+    let s = ok("""
+cards = ["uptime", "load", "processes", "memory", "disk"]
+cpu_processes = 10
+gpu_processes = 0
+memory_processes = 7
+disk_processes = 0
+temperature = "C"
+cores_style = "threads"
+
+[colors]
+series_1 = "#00ff88"
+series_1_full = "#22ffaa"
+series_2 = "#112233"
+series_2_full = "#445566"
+series_3 = "#ffbb00"
+panel = "#010203"
+
+[load_tint]
+from = 2.5
+full = 30
+panel = "#abcdef"
+""")
+    assert s.cards == [.Uptime, .Load, .Processes, .Memory, .Disk]
+    assert s.cpu_processes == 10
+    assert s.gpu_processes == 0
+    assert s.memory_processes == 7
+    assert s.disk_processes == 0
+    assert s.temperature == .C
+    assert s.cores_style == .Threads
+    assert s.colors.series_1 == 0x00FF88
+    assert s.colors.series_1_full == 0x22FFAA
+    assert s.colors.series_2 == 0x112233
+    assert s.colors.series_2_full == 0x445566
+    assert s.colors.series_3 == 0xFFBB00
+    assert s.colors.panel == 0x010203
+    assert s.colors.card == hemostat.settings.defaults().colors.card
+    assert s.load_tint.from == 2.5
+    assert s.load_tint.full == 30.0
+    assert s.load_tint.panel == 0xABCDEF
+}
+
+test "every kind of mistake produces a clear settings.toml error" {
+    // Parse error
+    assert fail_msg("cards = [").starts_with("settings.toml: line ")
+    // Unknown keys at root and inside tables
+    assert fail_msg("bogus = 1") == "settings.toml: unknown key \"bogus\""
+    assert fail_msg("[colors]\nbogus = \"#112233\"") == "settings.toml: unknown key \"colors.bogus\""
+    assert fail_msg("[load_tint]\nbogus = 1") == "settings.toml: unknown key \"load_tint.bogus\""
+    // Cards: unknown, repeated, empty
+    assert fail_msg("cards = [\"gpux\"]") == "settings.toml: unknown card \"gpux\""
+    assert fail_msg("cards = [\"cpu\", \"cpu\"]") == "settings.toml: repeated card \"cpu\""
+    assert fail_msg("cards = []") == "settings.toml: cards cannot be empty"
+    // Numbers out of range
+    assert fail_msg("cpu_processes = -1") == "settings.toml: cpu_processes must be 0 to 10"
+    assert fail_msg("cpu_processes = 11") == "settings.toml: cpu_processes must be 0 to 10"
+    assert fail_msg("gpu_processes = 12") == "settings.toml: gpu_processes must be 0 to 10"
+    assert fail_msg("memory_processes = -1") == "settings.toml: memory_processes must be 0 to 10"
+    assert fail_msg("memory_processes = 11") == "settings.toml: memory_processes must be 0 to 10"
+    assert fail_msg("disk_processes = 11") == "settings.toml: disk_processes must be 0 to 10"
+    // Both process counts 0
+    assert fail_msg("cpu_processes = 0\ngpu_processes = 0") == "settings.toml: process counts cannot both be 0"
+    // Bad temperature unit
+    assert fail_msg("temperature = \"K\"") == "settings.toml: temperature must be \"F\" or \"C\""
+    // Bad cores_style
+    assert fail_msg("cores_style = \"chp\"") == "settings.toml: unknown cores_style \"chp\""
+    assert fail_msg("cores_style = 42") == "settings.toml: cores_style must be \"chip\", \"skyline\", \"threads\" or \"dials\""
+    // All four cores_style values parse
+    assert ok("cores_style = \"chip\"").cores_style == .Chip
+    assert ok("cores_style = \"skyline\"").cores_style == .Skyline
+    assert ok("cores_style = \"threads\"").cores_style == .Threads
+    assert ok("cores_style = \"dials\"").cores_style == .Dials
+    // Bad colours
+    assert fail_msg("[colors]\npanel = \"#12345\"").contains("bad colour")
+    assert fail_msg("[colors]\npanel = \"red\"").contains("bad colour")
+    assert fail_msg("[colors]\npanel = \"#GGGGGG\"").contains("bad colour")
+    assert fail_msg("[colors]\nseries_1_full = \"nope\"").contains("bad colour")
+    assert fail_msg("[load_tint]\npanel = 123").contains("bad colour")
+    // Load tint bounds
+    assert fail_msg("[load_tint]\nfrom = 24\nfull = 24") == "settings.toml: load_tint.full must exceed from"
+    assert fail_msg("[load_tint]\nfrom = 30\nfull = 10") == "settings.toml: load_tint.full must exceed from"
+    assert fail_msg("[load_tint]\nfrom = -1") == "settings.toml: load_tint.from must be 0 or more"
+}
+
+test "needed procstats groups match the enabled cards and process counts" {
+    let load_only = hemostat.settings.groups(ok("cards = [\"load\"]"))
+    assert load_only == procstats.Groups { load: true }
+
+    let cores_only = hemostat.settings.groups(ok("cards = [\"cores\"]"))
+    assert cores_only == procstats.Groups { cpu_ticks: true, load: true }
+
+    let cpu_only = hemostat.settings.groups(ok("cards = [\"cpu\"]"))
+    assert cpu_only == procstats.Groups { cpu_ticks: true, cpu_sensors: true, load: true }
+
+    let gpu_uptime = hemostat.settings.groups(ok("cards = [\"gpu\", \"uptime\"]"))
+    assert gpu_uptime == procstats.Groups { gpu: true, load: true, uptime: true }
+
+    let cpu_procs_only = hemostat.settings.groups(ok("cards = [\"processes\"]\ngpu_processes = 0"))
+    assert cpu_procs_only == procstats.Groups { cpu_procs: true, load: true }
+
+    let gpu_procs_only = hemostat.settings.groups(ok("cards = [\"processes\"]\ncpu_processes = 0"))
+    assert gpu_procs_only == procstats.Groups { gpu_procs: true, load: true }
+
+    let mem_card = hemostat.settings.groups(ok("cards = [\"memory\"]"))
+    assert mem_card == procstats.Groups { load: true, memory: true, mem_procs: true }
+
+    let mem_no_procs = hemostat.settings.groups(ok("cards = [\"memory\"]\nmemory_processes = 0"))
+    assert mem_no_procs == procstats.Groups { load: true, memory: true }
+
+    let disk_card = hemostat.settings.groups(ok("cards = [\"disk\"]"))
+    assert disk_card == procstats.Groups { load: true, disk: true, disk_procs: true }
+
+    let disk_no_procs = hemostat.settings.groups(ok("cards = [\"disk\"]\ndisk_processes = 0"))
+    assert disk_no_procs == procstats.Groups { load: true, disk: true }
+}
+
+test "watcher creates default file once, reloads edits, keeps last good on error" {
+    provide { std.sys.MemFs } {
+        let p = "/cfg/hemostat/settings.toml"
+        let w = hemostat.settings.open(.Some(p.clone()))
+        assert w.error.is_none()
+        assert w.settings == hemostat.settings.defaults()
+        assert std.sys.Fs.exists(p)?
+        assert (std.sys.Fs.read_text(p) ?? "") == hemostat.settings.format_default()
+
+        // Valid edit reloads
+        std.sys.write_text(p, "cards = [\"load\", \"uptime\"]\ntemperature = \"C\"\n")?
+        assert hemostat.settings.poll(mut w)
+        assert w.error.is_none()
+        assert w.settings.cards == [.Load, .Uptime]
+        assert w.settings.temperature == .C
+
+        // Bad edit keeps last good settings and reports the problem
+        std.sys.write_text(p, "cards = [\"gpux\"]\n")?
+        assert !hemostat.settings.poll(mut w)
+        assert w.settings.cards == [.Load, .Uptime]
+        assert w.error == .Some("settings.toml: unknown card \"gpux\"")
+
+        // Fixing clears the error
+        std.sys.write_text(p, "cards = [\"load\"]\n")?
+        assert hemostat.settings.poll(mut w)
+        assert w.error.is_none()
+        assert w.settings.cards == [.Load]
+
+        // Atomic replace via rename works
+        let tmp = "/cfg/hemostat/settings.toml.tmp"
+        std.sys.write_text(tmp, "cards = [\"uptime\"]\n")?
+        std.sys.Fs.rename(tmp, p)?
+        assert hemostat.settings.poll(mut w)
+        assert w.error.is_none()
+        assert w.settings.cards == [.Uptime]
+
+        // Deleting after launch never recreates the file
+        std.sys.Fs.remove(p)?
+        assert !hemostat.settings.poll(mut w)
+        assert w.error == .Some("settings.toml: file not found")
+        assert !(std.sys.Fs.exists(p)?)
+        assert w.settings.cards == [.Uptime]
+    }
+}
+
+test "launch with a bad file uses defaults, shows error, and never overwrites it" {
+    provide { std.sys.MemFs } {
+        let p = "/cfg/hemostat/settings.toml"
+        let bad = "cards = [\"nope\"]\n"
+        std.sys.Fs.make_dir_all("/cfg/hemostat")?
+        std.sys.write_text(p, bad)?
+        let w = hemostat.settings.open(.Some(p.clone()))
+        assert w.settings == hemostat.settings.defaults()
+        assert w.error == .Some("settings.toml: unknown card \"nope\"")
+        assert (std.sys.Fs.read_text(p) ?? "") == bad
+    }
+}

@@ -1,0 +1,141 @@
+namespace hemostat.panel_tests
+
+test "a tint blends each channel evenly between its ends" {
+    assert hemostat.panel.mix(0x1D171A, 0x430509, 0.0) == 0x1D171A
+    assert hemostat.panel.mix(0x1D171A, 0x430509, 1.0) == 0x430509
+    assert hemostat.panel.mix(0x000000, 0x64C832, 0.5) == 0x326419
+}
+
+test "heat stays at base up to 5% and reaches full at 100%" {
+    assert hemostat.panel.heat(0x94697A, 0xFF4D86, 0.0) == 0x94697A
+    assert hemostat.panel.heat(0x94697A, 0xFF4D86, 0.05) == 0x94697A
+    assert hemostat.panel.heat(0x94697A, 0xFF4D86, 1.0) == 0xFF4D86
+    assert hemostat.panel.heat(0x000000, 0x64C832, 0.525) == 0x326419
+}
+
+test "led_fade dims in linear light at 0, 50 and 100%" {
+    // Performance full (#FF4D86): 0% -> #1D0309, 50% -> #A22E53, 100% -> #FF4D86
+    assert hemostat.panel.led_fade(0xFF4D86, 0.0) == 0x1D0309
+    assert hemostat.panel.led_fade(0xFF4D86, 0.5) == 0xA22E53
+    assert hemostat.panel.led_fade(0xFF4D86, 1.0) == 0xFF4D86
+    // Efficiency full (#8E7BFF): 0% -> #0B081D, 50% -> #584CA2, 100% -> #8E7BFF
+    assert hemostat.panel.led_fade(0x8E7BFF, 0.0) == 0x0B081D
+    assert hemostat.panel.led_fade(0x8E7BFF, 0.5) == 0x584CA2
+    assert hemostat.panel.led_fade(0x8E7BFF, 1.0) == 0x8E7BFF
+    // Clamps out-of-range loads
+    assert hemostat.panel.led_fade(0xFF4D86, -0.5) == hemostat.panel.led_fade(0xFF4D86, 0.0)
+    assert hemostat.panel.led_fade(0xFF4D86, 1.5) == 0xFF4D86
+}
+
+test "chip_tile maps E cores then the two P clusters row by row" {
+    // Cluster 0: E cores 0..3 -> columns 0..1
+    assert hemostat.panel.chip_tile(0) == (0, 0)
+    assert hemostat.panel.chip_tile(1) == (1, 0)
+    assert hemostat.panel.chip_tile(2) == (0, 1)
+    assert hemostat.panel.chip_tile(3) == (1, 1)
+    // Cluster 1: P cores 4..9 -> columns 2..4
+    assert hemostat.panel.chip_tile(4) == (2, 0)
+    assert hemostat.panel.chip_tile(5) == (3, 0)
+    assert hemostat.panel.chip_tile(6) == (4, 0)
+    assert hemostat.panel.chip_tile(7) == (2, 1)
+    assert hemostat.panel.chip_tile(8) == (3, 1)
+    assert hemostat.panel.chip_tile(9) == (4, 1)
+    // Cluster 2: P cores 10..15 -> columns 5..7
+    assert hemostat.panel.chip_tile(10) == (5, 0)
+    assert hemostat.panel.chip_tile(11) == (6, 0)
+    assert hemostat.panel.chip_tile(12) == (7, 0)
+    assert hemostat.panel.chip_tile(13) == (5, 1)
+    assert hemostat.panel.chip_tile(14) == (6, 1)
+    assert hemostat.panel.chip_tile(15) == (7, 1)
+}
+
+test "cores_style changes panel height for each style" {
+    let c = hemostat.settings.defaults()
+    c.cards = [.Cores]
+    // PAD*2 (20) + CARD_PAD*2 (18) + content
+    c.cores_style = .Chip
+    assert hemostat.panel.height(c, false, []) == 38.0 + 87.0
+    c.cores_style = .Skyline
+    assert hemostat.panel.height(c, false, []) == 38.0 + 81.0
+    c.cores_style = .Threads
+    assert hemostat.panel.height(c, false, []) == 38.0 + 100.0
+    c.cores_style = .Dials
+    assert hemostat.panel.height(c, false, []) == 38.0 + 103.0
+}
+
+priv fn vol(name: str, is_network: bool) -> procstats.Volume {
+    procstats.Volume { name: name.clone(), avail_bytes: 100000000000.0, used_fraction: .Some(0.4), is_network }
+}
+
+test "panel height tracks configured cards, process rows, divider, and error line" {
+    let d = hemostat.settings.defaults()
+    let base = hemostat.panel.height(d, false, [])
+    assert hemostat.panel.height(d, true, []) == base + 24.0
+
+    let one_list = hemostat.settings.defaults()
+    one_list.gpu_processes = 0
+    // Dropping 3 GPU rows (60 pt) and both 16 pt subheads (32 pt) shrinks by 92 pt.
+    assert hemostat.panel.height(one_list, false, []) == base - 92.0
+
+    let load_only = hemostat.settings.defaults()
+    load_only.cards = [.Load]
+    // PAD*2 (20) + card padding (18) + ROW (20) = 58
+    assert hemostat.panel.height(load_only, false, []) == 58.0
+
+    let mem_card = hemostat.settings.defaults()
+    mem_card.cards = [.Memory]
+    let mem_5 = hemostat.panel.height(mem_card, false, [])
+    mem_card.memory_processes = 0
+    // Dropping 5 rows (100 pt) and subhead (16 pt) shrinks by 116 pt.
+    assert hemostat.panel.height(mem_card, false, []) == mem_5 - 116.0
+
+    let disk_card = hemostat.settings.defaults()
+    disk_card.cards = [.Disk]
+    let disk_1 = hemostat.panel.height(disk_card, false, [vol("Macintosh HD", false)])
+    let disk_2 = hemostat.panel.height(disk_card, false, [vol("Macintosh HD", false), vol("Data", false)])
+    let disk_2_net = hemostat.panel.height(disk_card, false, [vol("Macintosh HD", false), vol("Data", false), vol("nas", true)])
+    assert disk_2 == disk_1 + 31.0
+    assert disk_2_net == disk_2 + 31.0 + 16.0
+}
+
+test "GPU, memory and disk card heights" {
+    // PAD*2 (20) + CARD_PAD*2 (18) + content
+    let c = hemostat.settings.defaults()
+    c.cards = [.Gpu]
+    assert hemostat.panel.height(c, false, []) == 38.0 + 85.0
+    c.cards = [.Memory]
+    c.memory_processes = 0
+    assert hemostat.panel.height(c, false, []) == 38.0 + 175.0
+    c.cards = [.Disk]
+    c.disk_processes = 0
+    assert hemostat.panel.height(c, false, []) == 38.0 + 190.0
+    assert hemostat.panel.height(c, false, [vol("Macintosh HD", false)]) == 38.0 + 190.0
+}
+
+test "memory strip parts follow physical memory in whole device pixels" {
+    let w = hemostat.panel.memory_widths(.Some(64.0), .Some(32.0), .Some(16.0), .Some(128.0))
+    assert w[0] == 130.0
+    assert w[1] == 65.0
+    assert w[2] == 32.5
+}
+
+test "memory strip parts never add up to more than the strip" {
+    let thirds = hemostat.panel.memory_widths(.Some(1.0), .Some(1.0), .Some(1.0), .Some(3.0))
+    assert thirds[0] + thirds[1] + thirds[2] == 260.0
+    let over = hemostat.panel.memory_widths(.Some(90.0), .Some(60.0), .Some(30.0), .Some(128.0))
+    assert over[0] + over[1] + over[2] == 260.0
+    assert over[2] == 0.0
+    for i in 0..200u64 {
+        let app = i.to_f64() * 0.31
+        let w = hemostat.panel.memory_widths(.Some(app), .Some(22.77), .Some(128.0 - 22.77 - app), .Some(128.0))
+        assert w[0] >= 0.0 && w[1] >= 0.0 && w[2] >= 0.0
+        assert w[0] + w[1] + w[2] <= 260.0
+    }
+}
+
+test "an unreadable memory value takes no width" {
+    let part = hemostat.panel.memory_widths(.Some(64.0), .None, .Some(32.0), .Some(128.0))
+    assert part[0] == 130.0 && part[1] == 0.0 && part[2] == 65.0
+    let none = hemostat.panel.memory_widths(.Some(64.0), .Some(32.0), .Some(16.0), .None)
+    assert none[0] == 0.0 && none[1] == 0.0 && none[2] == 0.0
+}

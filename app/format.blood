@@ -1,0 +1,129 @@
+/// How numbers read on the panel. An absent value is always `–`.
+namespace hemostat.format
+
+const ABSENT: str = "–"
+
+priv fn fixed(x: f64, places: u8) -> str {
+    let s: str = ""
+    s.push_f64(x, places)
+    s
+}
+
+/// `72%`
+pub fn percent(x: Option<f64>) -> str {
+    if x is .Some(v) { "${fixed(v * 100.0, 0)}%" } else { ABSENT.clone() }
+}
+
+/// `24.8%`
+pub fn share(v: f64) -> str { "${fixed(v * 100.0, 1)}%" }
+
+/// `2.18 GHz, 169°` (or `76°` in Celsius)
+pub fn cpu_summary(ghz: Option<f64>, temp_c: Option<f64>, unit: hemostat.settings.TempUnit) -> str {
+    let clock = if ghz is .Some(v) { fixed(v, 2) } else { ABSENT.clone() }
+    "$clock GHz, ${temperature(temp_c, unit)}"
+}
+
+/// `169°` (F) or `76°` (C), from Celsius.
+pub fn temperature(temp_c: Option<f64>, unit: hemostat.settings.TempUnit) -> str {
+    let .Some(c) = temp_c else { return ABSENT.clone() }
+    let shown = match unit {
+        .F => c * 1.8 + 32.0
+        .C => c
+    }
+    "${fixed(shown, 0)}°"
+}
+
+/// `0.8`
+pub fn gigahertz(x: Option<f64>) -> str {
+    if x is .Some(v) { fixed(v, 1) } else { ABSENT.clone() }
+}
+
+/// `20`
+pub fn watts(x: Option<f64>) -> str {
+    if x is .Some(v) { fixed(v, 0) } else { ABSENT.clone() }
+}
+
+/// `16.77 15.22 21.27`
+pub fn load(xs: [Option<f64>]) -> str {
+    let out: str = ""
+    for i in 0..xs.len() {
+        if i > 0 { out.push(" ") }
+        if xs[i] is .Some(v) { out.push(fixed(v, 2)) } else { out.push(ABSENT) }
+    }
+    out
+}
+
+priv fn count(n: u64, unit: str) -> str { if n == 1 { "1 $unit" } else { "$n ${unit}s" } }
+
+/// The two largest units: `1 day, 6 hours`, `6 hours, 12 minutes`, `3 minutes`.
+pub fn uptime(seconds: Option<f64>) -> str {
+    let .Some(s) = seconds else { return ABSENT.clone() }
+    let minutes = if s > 0.0 { s.to_u64() / 60 } else { 0 }
+    let hours = minutes / 60
+    let days = hours / 24
+    if days > 0 { return "${count(days, "day")}, ${count(hours % 24, "hour")}" }
+    if hours > 0 { return "${count(hours, "hour")}, ${count(minutes % 60, "minute")}" }
+    count(minutes, "minute")
+}
+
+/// Where `x` sits between `lo` and `hi`, 0 to 1. 0 when absent.
+pub fn fraction(x: Option<f64>, lo: f64, hi: f64) -> f64 {
+    let .Some(v) = x else { return 0.0 }
+    if !(hi > lo) { return 0.0 }
+    std.num.clamp((v - lo) / (hi - lo), 0.0, 1.0)
+}
+
+const GIB: f64 = 1073741824.0
+const MIB: f64 = 1048576.0
+const KIB: f64 = 1024.0
+
+/// Memory size in binary GB: `66.6 GB`.
+pub fn memory_gb(bytes: Option<f64>) -> str {
+    if bytes is .Some(v) { "${fixed(v / GIB, 1)} GB" } else { ABSENT.clone() }
+}
+
+/// Process memory size: `19.5 GB` from 1 GB up, `512 MB` below, `64 KB` under 1 MB.
+pub fn process_memory(bytes: f64) -> str {
+    if std.f64.is_nan(bytes) || bytes < 0.0 { return ABSENT.clone() }
+    if bytes >= GIB { return "${fixed(bytes / GIB, 1)} GB" }
+    if bytes >= MIB { return "${fixed(bytes / MIB, 0)} MB" }
+    "${fixed(bytes / KIB, 0)} KB"
+}
+
+/// `1.6 of 3.0 GB`
+pub fn swap(used: Option<f64>, total: Option<f64>) -> str {
+    match (used, total) {
+        (.Some(u), .Some(t)) => "${fixed(u / GIB, 1)} of ${fixed(t / GIB, 1)} GB"
+        _ => ABSENT.clone()
+    }
+}
+
+/// Throughput in decimal units: `0 KB/s`, `90 KB/s`, `2.9 MB/s`, `918 MB/s`, `1.4 GB/s`.
+pub fn rate(bytes_per_sec: Option<f64>) -> str {
+    let .Some(v) = bytes_per_sec else { return ABSENT.clone() }
+    if v < 1.0 { return "0 KB/s" }
+    if v >= 1e9 { return "${fixed(v / 1e9, 1)} GB/s" }
+    if v >= 1e8 { return "${fixed(v / 1e6, 0)} MB/s" }
+    if v >= 1e6 { return "${fixed(v / 1e6, 1)} MB/s" }
+    if v >= 1e3 { return "${fixed(v / 1e3, 0)} KB/s" }
+    "${fixed(v, 0)} B/s"
+}
+
+/// Compact per-process rate for disk R/W columns: `1.9M`, `424K`, `512B`, or `–` when idle.
+pub fn compact_rate(bytes_per_sec: f64) -> str {
+    if std.f64.is_nan(bytes_per_sec) || bytes_per_sec < 1.0 { return ABSENT.clone() }
+    if bytes_per_sec >= 1e9 { return "${fixed(bytes_per_sec / 1e9, 1)}G" }
+    if bytes_per_sec >= 1e8 { return "${fixed(bytes_per_sec / 1e6, 0)}M" }
+    if bytes_per_sec >= 1e6 { return "${fixed(bytes_per_sec / 1e6, 1)}M" }
+    if bytes_per_sec >= 1e3 { return "${fixed(bytes_per_sec / 1e3, 0)}K" }
+    "${fixed(bytes_per_sec, 0)}B"
+}
+
+/// Available volume space in decimal units: `233.2 GB available`, `1.25 TB available`.
+pub fn volume_avail(bytes: f64) -> str {
+    if std.f64.is_nan(bytes) || bytes < 0.0 { return ABSENT.clone() }
+    if bytes >= 1e12 { return "${fixed(bytes / 1e12, 2)} TB available" }
+    if bytes >= 1e9 { return "${fixed(bytes / 1e9, 1)} GB available" }
+    if bytes >= 1e6 { return "${fixed(bytes / 1e6, 0)} MB available" }
+    "${fixed(bytes / 1e3, 0)} KB available"
+}

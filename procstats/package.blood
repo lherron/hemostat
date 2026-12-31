@@ -1,0 +1,14 @@
+/// `procstats`: this Mac's CPU, GPU and process numbers, sampled once a second by a C thread.
+Package {
+    name: "procstats"
+    ffi: Ffi {
+        symbols: ["ps_*"]
+        common: Link { include_dirs: ["."] }
+        macos: Link {
+            c_sources: ["calc.c", "sampler.c", "sensors.c", "memdisk.c", "processes.c"]
+            c_flags: ["-std=c23", "-Wall", "-Wextra"]
+            libs: ["IOReport"]
+            frameworks: ["CoreFoundation", "IOKit"]
+        }
+    }
+}

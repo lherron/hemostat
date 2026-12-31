@@ -1,0 +1,5 @@
+/// hemostat: a system monitor panel that stays on screen.
+Workspace {
+    members: ["app", "procstats"]
+    toolchain: "0.0.26"
+}

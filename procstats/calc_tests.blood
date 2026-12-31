@@ -1,0 +1,128 @@
+/// The sampler's arithmetic in calc.c, on small fixtures.
+namespace procstats.calc_tests
+
+extern service Calc {
+    fn share(before: u64, now: u64, capacity: f64) -> f64 = "ps_calc_share"
+    fn clock(@ptr residency: [i64], @ptr clocks: [f64], n: u64) -> f64 = "ps_calc_clock"
+    fn active(residency: [i64]) -> f64 = "ps_calc_active"
+    fn temperature(readings: [f32]) -> f64 = "ps_calc_temperature"
+    fn top(shares: [f64], @ptr mut out: [u32], k: u64) -> u64 = "ps_calc_top"
+    fn cpu_time(text: std.ffi.CStr) -> f64 = "ps_calc_cpu_time"
+    fn icon_path(executable: std.ffi.CStr, mut out: [u8]) -> () = "ps_calc_icon_path"
+    fn disk_remainder(total_bps: f64, visible_bps: f64) -> f64 = "ps_calc_disk_remainder"
+    fn volume_used_fraction(used_bytes: f64, total_bytes: f64) -> f64 = "ps_calc_volume_used_fraction"
+    fn mount_label(mount_path: std.ffi.CStr, mut out: [u8]) -> () = "ps_calc_mount_label"
+}
+
+priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.000001 }
+
+test "a share is the counter delta over capacity" {
+    provide { Calc } {
+        assert near(Calc.share(100, 350, 1000.0), 0.25)
+        assert near(Calc.share(100, 100, 1000.0), 0.0)
+    }
+}
+
+test "a share is absent when the counter went back or no time passed" {
+    provide { Calc } {
+        assert std.f64.is_nan(Calc.share(350, 100, 1000.0))
+        assert std.f64.is_nan(Calc.share(100, 350, 0.0))
+    }
+}
+
+test "a clock is weighted by the time spent at each step" {
+    provide { Calc } {
+        assert near(Calc.clock([3, 1], [1.0, 2.0], 2), 1.25)
+        assert near(Calc.clock([0, 0], [1.0, 2.0], 2), 0.0)
+    }
+}
+
+test "active time is everything outside the first state" {
+    provide { Calc } {
+        assert near(Calc.active([1, 2, 1]), 0.75)
+        assert near(Calc.active([4, 0, 0]), 0.0)
+        assert std.f64.is_nan(Calc.active([0, 0]))
+    }
+}
+
+test "temperatures outside 20 to 130 are not sensors" {
+    provide { Calc } {
+        assert near(Calc.temperature([60.0, 70.0, 0.0, 129.0, 400.0, -5.0]), 259.0 / 3.0)
+        assert std.f64.is_nan(Calc.temperature([0.0, 200.0]))
+    }
+}
+
+test "ranking keeps the largest shares in order and skips absent and idle ones" {
+    provide { Calc } {
+        let out: [u32; 3] = [99; 3]
+        assert Calc.top([0.1, std.f64.NAN, 0.4, 0.0, 0.2, 0.3], mut out, 3) == 3
+        assert out[0] == 2 && out[1] == 5 && out[2] == 4
+        let few: [u32; 3] = [99; 3]
+        assert Calc.top([0.0, 0.5], mut few, 3) == 1
+        assert few[0] == 1 && few[1] == 99
+    }
+}
+
+test "ps cumulative times" {
+    provide { Calc } {
+        assert near(Calc.cpu_time(c"0:00.02"), 0.02)
+        assert near(Calc.cpu_time(c"294:07.18"), 17647.18)
+        assert near(Calc.cpu_time(c"1-02:03:04"), 93784.0)
+        assert Calc.cpu_time(c"-") < 0.0
+        assert Calc.cpu_time(c"1:x") < 0.0
+    }
+}
+
+priv fn icon_of(path: std.ffi.CStr) -> str needs { Calc } {
+    let out: [u8; 64] = [0; 64]
+    Calc.icon_path(path, mut out)
+    let n: u64 = 0
+    while out[n] != 0 { n += 1 }
+    std.text.from_utf8_lossy(out[0..n])
+}
+
+test "an icon comes from the outermost app bundle, or the executable" {
+    provide { Calc } {
+        assert icon_of(c"/Applications/A.app/Contents/Helper.app/Contents/MacOS/Helper") == "/Applications/A.app"
+        assert icon_of(c"/usr/bin/zsh") == "/usr/bin/zsh"
+    }
+}
+
+priv fn mount_label_of(path: std.ffi.CStr) -> str needs { Calc } {
+    let out: [u8; 64] = [0; 64]
+    Calc.mount_label(path, mut out)
+    let n: u64 = 0
+    while out[n] != 0 { n += 1 }
+    std.text.from_utf8_lossy(out[0..n])
+}
+
+test "disk remainder is total minus visible, never below 0" {
+    provide { Calc } {
+        assert near(Calc.disk_remainder(1000.0, 400.0), 600.0)
+        assert near(Calc.disk_remainder(1000.0, 1500.0), 0.0)
+        assert std.f64.is_nan(Calc.disk_remainder(std.f64.NAN, 100.0))
+    }
+}
+
+test "volume used fraction clamps to 0..1 and rejects invalid totals" {
+    provide { Calc } {
+        assert near(Calc.volume_used_fraction(460.0, 1000.0), 0.46)
+        assert near(Calc.volume_used_fraction(1200.0, 1000.0), 1.0)
+        assert std.f64.is_nan(Calc.volume_used_fraction(100.0, 0.0))
+        assert std.f64.is_nan(Calc.volume_used_fraction(-1.0, 1000.0))
+    }
+}
+
+test "mount label takes the final path component" {
+    provide { Calc } {
+        assert mount_label_of(c"/Users/alice/nas") == "nas"
+        assert mount_label_of(c"/Volumes/Share/") == "Share"
+        assert mount_label_of(c"/") == "/"
+    }
+}
+
+test "the Blood snapshot has the C snapshot's size" {
+    provide { procstats.Native } {
+        assert std.mem.size_of<procstats.Raw>() == procstats.Native.snapshot_size()
+    }
+}
