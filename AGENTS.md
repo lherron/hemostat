@@ -13,7 +13,7 @@ A macOS system monitor panel that stays on screen; `README.md` says why it exist
 | `app/settings.blood` | `~/.config/hemostat/settings.toml`: defaults, default-file generation, TOML parsing/validation, group selection and hot reload. |
 | `app/panel.blood` | The cards, their sizes and drawing from settings. |
 | `app/format.blood` | How numbers read. |
-| `app/panel_mac.m` | What `ui` can't do: drag, reopen in place, the Quit menu, and staying an accessory app. |
+| `app/panel_mac.m` | What `ui` can't do: drag, reopen in place, the right-click menu (`Open Settings…`, `Configure with Agent…`, `Quit hemostat`), and staying an accessory app. |
 | `app/main.blood` | The window and the one-second refresh. |
 
 ## Rules

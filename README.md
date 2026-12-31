@@ -17,7 +17,7 @@ just install   # builds ~/Applications/hemostat.app and starts it
 ```
 
 - Drag the panel from anywhere on it. It reopens where you left it, or at the main screen's top right if that spot is off screen.
-- Right-click it and choose Quit hemostat to close it.
+- Right-click the panel to open `~/.config/hemostat/settings.toml`, copy a ready-to-paste prompt for your coding agent (`Configure with Agent…`), or quit hemostat.
 - It has no Dock icon and does not start at login.
 
 ## What it shows
