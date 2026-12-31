@@ -7,7 +7,8 @@ static const CGFloat kScreenInset = 12.0;
 static const CGFloat kCornerRadius = 14.0;
 
 static NSString *const kAgentPrompt =
-    @"Help me customize hemostat, my macOS system monitor panel.\n"
+    @"Help me customize hemostat, my macOS system monitor panel "
+    @"(https://github.com/lherron/hemostat#settings).\n"
     @"\n"
     @"Read my current config at ~/.config/hemostat/settings.toml first, then ask what I'd like to "
     @"change (which cards to show and their order, core visualization style, process counts, "
