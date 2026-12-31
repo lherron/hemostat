@@ -10,6 +10,8 @@ A hemostat is the surgical clamp that stops bleeding by holding on. This one is 
 
 iStat Menus shows a detailed CPU panel when you click its menu bar item, but the panel closes as soon as you click elsewhere, and there is no setting to pin it. hemostat keeps that view visible: a floating panel on every Space, above other windows, that never takes the keyboard.
 
+hemostat is made to be forked and extended. It intentionally contains only the minimum functionality—a small core panel and a handful of cards—as a clean starting point to customize or build on.
+
 ## Use it
 
 ```sh
@@ -36,10 +38,6 @@ There are eight cards. Five are on by default, and you choose which to show, and
 | `disk` | no | How full each volume is and the space left, including mounted network volumes; read and write speed with a chart and peaks; the busiest processes |
 
 The whole panel reddens as the one-minute load climbs. A value that can't be read shows as `–`. A process's CPU share is of the whole machine, so 100% means every core is busy. In the disk chart, reads and writes each have their own scale.
-
-![The memory card and the disk card](docs/memory-and-disk.png)
-
-The memory and disk cards, captured from the running panel.
 
 ### Core styles
 
